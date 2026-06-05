@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    {
+      "source": "/tonconnect-manifest.json",
+      "destination": "/api/manifest"
+    }
+  ]
+}

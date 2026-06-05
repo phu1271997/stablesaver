@@ -254,18 +254,23 @@ export function CreatePlan({ onPlanCreated, initialStrategyId, initialSourceAsse
             mappedStateInit,
           });
 
-          return {
+          const msg: any = {
             address: m.targetAddress,
             amount: m.sendAmount,
-            payload: mappedPayload,
-            stateInit: mappedStateInit,
           };
+          if (mappedPayload) {
+            msg.payload = mappedPayload;
+          }
+          if (mappedStateInit) {
+            msg.stateInit = mappedStateInit;
+          }
+          return msg;
         });
 
         console.log("MAPPED MESSAGES FOR TONCONNECT:", JSON.stringify(messages, null, 2));
 
         const txParams = {
-          validUntil: Date.now() + 500000,
+          validUntil: Math.floor(Date.now() / 1000) + 360, // 6 minutes from now in seconds
           messages,
         };
 
