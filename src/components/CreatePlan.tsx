@@ -197,15 +197,61 @@ export function CreatePlan({ onPlanCreated, initialStrategyId, initialSourceAsse
           },
         });
 
+        console.log("RAW SWAP TRANSACTION RESPONSE:", JSON.stringify(txResponse, null, 2));
+
+        const formatBocField = (field: any): string | undefined => {
+          if (!field) return undefined;
+          if (typeof field.toBoc === 'function') {
+            try {
+              return field.toBoc().toString('base64');
+            } catch (err) {
+              console.error("Failed to convert Cell to base64 BOC:", err);
+            }
+          }
+          if (typeof field === 'string') {
+            const isHex = /^[0-9a-fA-F]+$/.test(field) && field.length % 2 === 0;
+            if (isHex) {
+              try {
+                return Buffer.from(field, 'hex').toString('base64');
+              } catch (err) {
+                console.error("Failed to convert hex to base64 BOC:", err);
+              }
+            }
+            return field;
+          }
+          if (Buffer.isBuffer(field) || field instanceof Uint8Array) {
+            return Buffer.from(field).toString('base64');
+          }
+          return String(field);
+        };
+
+        const messages = txResponse.messages.map((m) => {
+          const mappedPayload = formatBocField(m.payload);
+          const mappedStateInit = formatBocField(m.jettonWalletStateInit);
+
+          console.log("Mapped message field values:", {
+            targetAddress: m.targetAddress,
+            sendAmount: m.sendAmount,
+            rawPayload: m.payload,
+            mappedPayload,
+            rawStateInit: m.jettonWalletStateInit,
+            mappedStateInit,
+          });
+
+          return {
+            address: m.targetAddress,
+            amount: m.sendAmount,
+            payload: mappedPayload,
+            stateInit: mappedStateInit,
+          };
+        });
+
+        console.log("MAPPED MESSAGES FOR TONCONNECT:", JSON.stringify(messages, null, 2));
+
         // Broadcast to user wallet
         const res = await tonConnect.sendTransaction({
           validUntil: Date.now() + 500000,
-          messages: txResponse.messages.map((m) => ({
-            address: m.targetAddress,
-            amount: m.sendAmount,
-            payload: m.payload,
-            stateInit: m.jettonWalletStateInit,
-          })),
+          messages,
         });
 
         const exBoc = res.boc;
