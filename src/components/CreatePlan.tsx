@@ -199,6 +199,18 @@ export function CreatePlan({ onPlanCreated, initialStrategyId, initialSourceAsse
 
         console.log("RAW SWAP TRANSACTION RESPONSE:", JSON.stringify(txResponse, null, 2));
 
+        const hexToBase64 = (hexString: string): string => {
+          const bytes = new Uint8Array(hexString.length / 2);
+          for (let i = 0; i < bytes.length; i++) {
+            bytes[i] = parseInt(hexString.substring(i * 2, i * 2 + 2), 16);
+          }
+          let binary = '';
+          for (let i = 0; i < bytes.byteLength; i++) {
+            binary += String.fromCharCode(bytes[i]);
+          }
+          return window.btoa(binary);
+        };
+
         const formatBocField = (field: any): string | undefined => {
           if (!field) return undefined;
           if (typeof field.toBoc === 'function') {
@@ -212,15 +224,19 @@ export function CreatePlan({ onPlanCreated, initialStrategyId, initialSourceAsse
             const isHex = /^[0-9a-fA-F]+$/.test(field) && field.length % 2 === 0;
             if (isHex) {
               try {
-                return Buffer.from(field, 'hex').toString('base64');
+                return hexToBase64(field);
               } catch (err) {
                 console.error("Failed to convert hex to base64 BOC:", err);
               }
             }
             return field;
           }
-          if (Buffer.isBuffer(field) || field instanceof Uint8Array) {
-            return Buffer.from(field).toString('base64');
+          if (field instanceof Uint8Array) {
+            let binary = '';
+            for (let i = 0; i < field.byteLength; i++) {
+              binary += String.fromCharCode(field[i]);
+            }
+            return window.btoa(binary);
           }
           return String(field);
         };
@@ -248,11 +264,19 @@ export function CreatePlan({ onPlanCreated, initialStrategyId, initialSourceAsse
 
         console.log("MAPPED MESSAGES FOR TONCONNECT:", JSON.stringify(messages, null, 2));
 
-        // Broadcast to user wallet
-        const res = await tonConnect.sendTransaction({
+        const txParams = {
           validUntil: Date.now() + 500000,
           messages,
-        });
+        };
+
+        console.log('TX TO WALLET:', JSON.stringify(txParams, null, 2));
+        if (messages.length > 0) {
+          console.log('payload typeof:', typeof messages[0].payload, 'value:', messages[0].payload);
+          console.log('stateInit typeof:', typeof messages[0].stateInit, 'value:', messages[0].stateInit);
+        }
+
+        // Broadcast to user wallet
+        const res = await tonConnect.sendTransaction(txParams);
 
         const exBoc = res.boc;
         

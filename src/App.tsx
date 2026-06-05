@@ -90,6 +90,7 @@ function App() {
         
         <footer className="text-center text-xs text-slate-600 pt-12 border-t border-slate-900/60">
           <div>StableSaver &copy; 2026. Built with Antigravity for STON.fi Vibe Coding Hackathon.</div>
+          <div className="mt-1 text-slate-500 font-mono text-[10px]">build: 03ddf0f-instrumented-v1 @ 12:12 PM</div>
           <div className="mt-1 text-slate-700">Powered by Omniston protocol &amp; TonConnect.</div>
         </footer>
       </div>
