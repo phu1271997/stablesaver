@@ -19,7 +19,7 @@ const isRateLimitOrNetworkError = (error: any): boolean => {
 // Utility function to retry an async operation with backoff and rate limit handling
 const retry = async (
   fn: () => Promise<string>,
-  { retries = 45, rateLimitRetries = 15, delay = 2000, maxDelay = 10000 }
+  { retries = 150, rateLimitRetries = 15, delay = 2000, maxDelay = 10000 }
 ): Promise<string> => {
   try {
     return await fn();
@@ -120,7 +120,7 @@ export const getTxByBOC = (exBoc: string, walletAddress: string): Promise<string
       }
     }
     throw new Error('Transaction not found yet');
-  }, { retries: 45, delay: 2000 })
+  }, { retries: 150, delay: 2000 })
   .finally(() => {
     trackingPromises.delete(exBoc);
   });

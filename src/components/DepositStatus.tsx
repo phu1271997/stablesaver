@@ -18,7 +18,7 @@ export function DepositStatus({ planId, deposit, traderAddress, onStatusUpdated 
   const [progressMsg, setProgressMsg] = useState<string>('');
   const [isTrackingHash, setIsTrackingHash] = useState(false);
 
-  // Timeout tracking states: allow 120s for resolver to execute trade
+  // Timeout tracking states: allow 300s for resolver to execute trade
   const [lastTrackingAttempt, setLastTrackingAttempt] = useState<number>(deposit.createdAt);
   const [timeNow, setTimeNow] = useState<number>(Date.now());
 
@@ -35,7 +35,7 @@ export function DepositStatus({ planId, deposit, traderAddress, onStatusUpdated 
     return () => clearInterval(interval);
   }, [deposit.status]);
 
-  const isTimedOut = deposit.status === 'pending' && !deposit.isCrossChain && (timeNow - lastTrackingAttempt) > 120000;
+  const isTimedOut = deposit.status === 'pending' && !deposit.isCrossChain && (timeNow - lastTrackingAttempt) > 300000;
 
   useEffect(() => {
     // If it's settled, failed, or timed out, do not track in background
