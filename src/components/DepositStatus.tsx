@@ -181,7 +181,7 @@ export function DepositStatus({ planId, deposit, traderAddress, onStatusUpdated 
             type="button"
             onClick={handleRetryTracking}
             disabled={isTrackingHash}
-            className="text-[10px] text-indigo-600 hover:text-indigo-800 hover:underline font-semibold bg-indigo-50 px-2 py-0.5 rounded border border-indigo-150 transition-colors cursor-pointer select-none"
+            className="text-[10px] text-indigo-300 hover:text-indigo-200 font-semibold bg-indigo-500/10 px-2 py-0.5 rounded border border-indigo-400/30 transition-colors cursor-pointer select-none disabled:opacity-50"
           >
             {isTrackingHash ? 'Tracking...' : 'Retry Tracking'}
           </button>
@@ -201,7 +201,7 @@ export function DepositStatus({ planId, deposit, traderAddress, onStatusUpdated 
           <button
             type="button"
             onClick={handleReTrack}
-            className="text-[10px] text-indigo-600 hover:text-indigo-800 hover:underline font-semibold bg-indigo-50 px-2.5 py-0.5 rounded border border-indigo-150 transition-colors cursor-pointer select-none"
+            className="text-[10px] text-indigo-300 hover:text-indigo-200 font-semibold bg-indigo-500/10 px-2.5 py-0.5 rounded border border-indigo-400/30 transition-colors cursor-pointer select-none"
           >
             Re-track
           </button>
@@ -223,4 +223,3 @@ export function DepositStatus({ planId, deposit, traderAddress, onStatusUpdated 
     </div>
   );
 }
-
