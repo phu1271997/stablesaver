@@ -63,13 +63,9 @@ export const EVM_ASSETS: UnifiedAsset[] = [
 
 // Helper to query high-liquidity assets on TON
 export async function fetchTonAssets(isMainnet: boolean): Promise<UnifiedAsset[]> {
-  const usdtAddress = isMainnet
-    ? 'EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs'
-    : 'kQD0GKBM8ZbryVk2aESmzfU6b9b_8era_IkvBSELujFZPsyy';
-
-  const usdcAddress = isMainnet
-    ? 'EQB-MPwNu18lQCWD1G1F76ycR93gNH7E5Yv8477vkd5W-qMc'
-    : 'kQD0GKBM8ZbryVk2aESmzfU6b9b_8era_IkvBSELujFZPsyy'; // testnet uses USDT/same mock token for sandbox swap
+  // Always use production addresses even on testnet/sandbox because Omniston sandbox maps them internally to active testnet pools
+  const usdtAddress = 'EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs';
+  const usdcAddress = 'EQB-MPwNu18lQCWD1G1F76ycR93gNH7E5Yv8477vkd5W-qMc';
 
   try {
     const client = new StonApiClient();
