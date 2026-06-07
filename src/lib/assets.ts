@@ -62,7 +62,15 @@ export const EVM_ASSETS: UnifiedAsset[] = [
 ];
 
 // Helper to query high-liquidity assets on TON
-export async function fetchTonAssets(): Promise<UnifiedAsset[]> {
+export async function fetchTonAssets(isMainnet: boolean): Promise<UnifiedAsset[]> {
+  const usdtAddress = isMainnet
+    ? 'EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs'
+    : 'kQD0GKBM8ZbryVk2aESmzfU6b9b_8era_IkvBSELujFZPsyy';
+
+  const usdcAddress = isMainnet
+    ? 'EQB-MPwNu18lQCWD1G1F76ycR93gNH7E5Yv8477vkd5W-qMc'
+    : 'kQD0GKBM8ZbryVk2aESmzfU6b9b_8era_IkvBSELujFZPsyy'; // testnet uses USDT/same mock token for sandbox swap
+
   try {
     const client = new StonApiClient();
     const condition = [
@@ -75,11 +83,22 @@ export async function fetchTonAssets(): Promise<UnifiedAsset[]> {
     
     const mapped: UnifiedAsset[] = assetList.map((asset) => {
       const isTonNative = asset.kind === 'Ton';
+      let contractAddress = asset.contractAddress;
+
+      // Map mainnet stable contract addresses to testnet versions if on testnet
+      if (!isMainnet) {
+        if (contractAddress === 'EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs') {
+          contractAddress = usdtAddress;
+        } else if (contractAddress === 'EQB-MPwNu18lQCWD1G1F76ycR93gNH7E5Yv8477vkd5W-qMc') {
+          contractAddress = usdcAddress;
+        }
+      }
+
       return {
         symbol: asset.meta?.symbol || (isTonNative ? 'TON' : 'Unknown'),
         displayName: asset.meta?.displayName || (isTonNative ? 'Toncoin' : 'Unknown Asset'),
         decimals: asset.meta?.decimals ?? 9,
-        contractAddress: asset.contractAddress,
+        contractAddress,
         blockchain: 'ton',
         imageUrl: asset.meta?.imageUrl,
         isNative: isTonNative,
@@ -118,7 +137,7 @@ export async function fetchTonAssets(): Promise<UnifiedAsset[]> {
         symbol: 'USDT',
         displayName: 'Tether USD',
         decimals: 6,
-        contractAddress: 'EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs',
+        contractAddress: usdtAddress,
         blockchain: 'ton',
         imageUrl: 'https://assets.coingecko.com/coins/images/325/large/Tether.png',
         isNative: false,
@@ -127,7 +146,7 @@ export async function fetchTonAssets(): Promise<UnifiedAsset[]> {
         symbol: 'USDC',
         displayName: 'USD Coin',
         decimals: 6,
-        contractAddress: 'EQB-MPwNu18lQCWD1G1F76ycR93gNH7E5Yv8477vkd5W-qMc',
+        contractAddress: usdcAddress,
         blockchain: 'ton',
         imageUrl: 'https://assets.coingecko.com/coins/images/6319/large/USD_Coin_icon.png',
         isNative: false,

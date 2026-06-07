@@ -1,15 +1,76 @@
-import { useEffect, useState } from 'react';
-import { useTonAddress, useTonConnectUI } from '@tonconnect/ui-react';
+import { useEffect, useState, useMemo } from 'react';
+import { useTonAddress, useTonConnectUI, CHAIN } from '@tonconnect/ui-react';
 import { useRfq, useOmniston } from '@ston-fi/omniston-sdk-react';
 import { fetchTonAssets, EVM_ASSETS } from '../lib/assets';
 import type { UnifiedAsset } from '../lib/assets';
-import { STABLE_STRATEGIES } from '../strategies/stableStrategies';
+import { getStableStrategies } from '../strategies/stableStrategies';
+import type { YieldStrategy } from '../strategies/types';
 import { toBaseUnits } from '../lib/units';
 import { QuotePanel } from './QuotePanel';
 import { savePlans, loadPlans } from '../state/plans';
 import type { Plan, Deposit } from '../state/plans';
 import { getTxByBOC } from '../lib/track';
+import { usePoolStats } from '../hooks/usePoolStats';
+import { StatusBadge } from './StatusBadge';
+import { useNetwork } from '../config/NetworkContext';
 
+interface StrategyRadioCardProps {
+  strategy: YieldStrategy;
+  selected: boolean;
+  onSelect: () => void;
+}
+
+function StrategyRadioCard({ strategy, selected, onSelect }: StrategyRadioCardProps) {
+  const defaultTvl =
+    strategy.id === 'stonfi_usdt_usdc_lp'
+      ? 45200000
+      : strategy.id === 'stonfi_usdt_stake'
+      ? 12500000
+      : 8400000;
+
+  const { tvl, apy, loading, isReal } = usePoolStats(strategy.id, strategy.estimatedApy, defaultTvl);
+
+  return (
+    <div
+      onClick={onSelect}
+      className={`border rounded-2xl p-4 cursor-pointer transition-all flex flex-col justify-between h-[126px] select-none ${
+        selected
+          ? 'border-indigo-600 bg-indigo-50/30 ring-1 ring-indigo-600'
+          : 'border-slate-200 bg-white hover:border-slate-350'
+      }`}
+    >
+      <div className="flex justify-between items-start gap-2">
+        <div className="flex items-center gap-2">
+          <img
+            src={strategy.targetAsset.imageUrl}
+            alt={strategy.targetAsset.symbol}
+            className="h-6 w-6 rounded-full border border-slate-200 bg-slate-50"
+          />
+          <div>
+            <span className="text-xs font-semibold text-slate-800 block leading-tight">{strategy.label}</span>
+            <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block mt-0.5">Target: {strategy.targetAsset.symbol}</span>
+          </div>
+        </div>
+        <StatusBadge tone={isReal ? 'live' : 'simulated'} label={isReal ? 'Live Stats' : 'Simulated'} />
+      </div>
+
+      <div className="flex justify-between items-end pt-2 border-t border-slate-100">
+        <div>
+          <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block">Est. APY</span>
+          <span className="text-sm font-black text-indigo-650 font-mono">
+            {loading ? '...' : `${apy.toFixed(2)}%`}
+          </span>
+        </div>
+        <div className="text-right">
+          <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider block">Pool TVL</span>
+          <span className="text-xs font-bold text-slate-700 font-mono">
+            {loading ? '...' : `$${(tvl / 1000000).toFixed(1)}M`}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 interface CreatePlanProps {
   onPlanCreated: () => void;
@@ -21,12 +82,16 @@ export function CreatePlan({ onPlanCreated, initialStrategyId, initialSourceAsse
   const walletAddress = useTonAddress();
   const [tonConnect] = useTonConnectUI();
   const omniston = useOmniston();
+  const { network, isMainnet } = useNetwork();
+
+  const stableStrategies = useMemo(() => getStableStrategies(isMainnet), [isMainnet]);
 
   const [assets, setAssets] = useState<UnifiedAsset[]>([]);
   const [loadingAssets, setLoadingAssets] = useState(true);
 
   // Form states
-  const [strategyId, setStrategyId] = useState(STABLE_STRATEGIES[0].id);
+  const [strategyId, setStrategyId] = useState(stableStrategies[0].id);
+  const [selectedChain, setSelectedChain] = useState<'ton' | 'base' | 'polygon' | 'ethereum'>('ton');
   const [fromAssetSymbol, setFromAssetSymbol] = useState('TON');
   const [amount, setAmount] = useState('');
   const [evmAddress, setEvmAddress] = useState('0x742d35Cc6634C0532925a3b844Bc454e4438f44e');
@@ -41,20 +106,25 @@ export function CreatePlan({ onPlanCreated, initialStrategyId, initialSourceAsse
   }, [initialStrategyId]);
 
   useEffect(() => {
-    if (initialSourceAssetSymbol) {
-      setFromAssetSymbol(initialSourceAssetSymbol);
+    if (initialSourceAssetSymbol && assets.length > 0) {
+      const asset = assets.find((a) => a.symbol === initialSourceAssetSymbol);
+      if (asset) {
+        setSelectedChain(asset.blockchain as any);
+        setFromAssetSymbol(initialSourceAssetSymbol);
+      }
     }
-  }, [initialSourceAssetSymbol]);
+  }, [initialSourceAssetSymbol, assets]);
 
-
-  // Fetch assets on load
+  // Fetch assets on load or network change
   useEffect(() => {
     async function load() {
+      setLoadingAssets(true);
       try {
-        const tonAssets = await fetchTonAssets();
+        const tonAssets = await fetchTonAssets(isMainnet);
         const combined = [...tonAssets, ...EVM_ASSETS];
         setAssets(combined);
         setFromAssetSymbol('TON');
+        setSelectedChain('ton');
       } catch (err) {
         console.error(err);
       } finally {
@@ -62,9 +132,15 @@ export function CreatePlan({ onPlanCreated, initialStrategyId, initialSourceAsse
       }
     }
     load();
-  }, []);
+  }, [isMainnet]);
 
-  const selectedStrategy = STABLE_STRATEGIES.find((s) => s.id === strategyId) || STABLE_STRATEGIES[0];
+  // Reset inputs when network switches
+  useEffect(() => {
+    setAmount('');
+    setStrategyId(stableStrategies[0].id);
+  }, [network, stableStrategies]);
+
+  const selectedStrategy = stableStrategies.find((s) => s.id === strategyId) || stableStrategies[0];
   const fromAsset = assets.find((a) => a.symbol === fromAssetSymbol);
 
   // Set up the v1beta8 RFQ request
@@ -130,6 +206,14 @@ export function CreatePlan({ onPlanCreated, initialStrategyId, initialSourceAsse
       enabled: quoteEnabled,
     }
   );
+
+  function handleChainChange(chain: 'ton' | 'base' | 'polygon' | 'ethereum') {
+    setSelectedChain(chain);
+    const filtered = assets.filter((a) => a.blockchain === chain);
+    if (filtered.length > 0) {
+      setFromAssetSymbol(filtered[0].symbol);
+    }
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -197,12 +281,11 @@ export function CreatePlan({ onPlanCreated, initialStrategyId, initialSourceAsse
           },
         });
 
-        console.log("RAW SWAP TRANSACTION RESPONSE:", JSON.stringify(txResponse, null, 2));
-
         const hexToBase64 = (hexString: string): string => {
-          const bytes = new Uint8Array(hexString.length / 2);
+          const cleanHex = hexString.trim();
+          const bytes = new Uint8Array(cleanHex.length / 2);
           for (let i = 0; i < bytes.length; i++) {
-            bytes[i] = parseInt(hexString.substring(i * 2, i * 2 + 2), 16);
+            bytes[i] = parseInt(cleanHex.substring(i * 2, i * 2 + 2), 16);
           }
           let binary = '';
           for (let i = 0; i < bytes.byteLength; i++) {
@@ -213,24 +296,39 @@ export function CreatePlan({ onPlanCreated, initialStrategyId, initialSourceAsse
 
         const formatBocField = (field: any): string | undefined => {
           if (!field) return undefined;
+          
           if (typeof field.toBoc === 'function') {
             try {
-              return field.toBoc().toString('base64');
+              const res = field.toBoc().toString('base64');
+              return res || undefined;
             } catch (err) {
               console.error("Failed to convert Cell to base64 BOC:", err);
             }
           }
+          
           if (typeof field === 'string') {
-            const isHex = /^[0-9a-fA-F]+$/.test(field) && field.length % 2 === 0;
+            const trimmed = field.trim();
+            if (!trimmed) return undefined;
+            
+            const lower = trimmed.toLowerCase();
+            if (lower.startsWith('b5ee9c72')) {
+              return hexToBase64(trimmed);
+            }
+            if (lower.startsWith('te6cc')) {
+              return trimmed;
+            }
+            
+            const isHex = /^[0-9a-fA-F]+$/.test(trimmed) && trimmed.length % 2 === 0;
             if (isHex) {
               try {
-                return hexToBase64(field);
+                return hexToBase64(trimmed);
               } catch (err) {
                 console.error("Failed to convert hex to base64 BOC:", err);
               }
             }
-            return field;
+            return trimmed;
           }
+          
           if (field instanceof Uint8Array) {
             let binary = '';
             for (let i = 0; i < field.byteLength; i++) {
@@ -238,21 +336,13 @@ export function CreatePlan({ onPlanCreated, initialStrategyId, initialSourceAsse
             }
             return window.btoa(binary);
           }
-          return String(field);
+          
+          return String(field) || undefined;
         };
 
         const messages = txResponse.messages.map((m) => {
           const mappedPayload = formatBocField(m.payload);
           const mappedStateInit = formatBocField(m.jettonWalletStateInit);
-
-          console.log("Mapped message field values:", {
-            targetAddress: m.targetAddress,
-            sendAmount: m.sendAmount,
-            rawPayload: m.payload,
-            mappedPayload,
-            rawStateInit: m.jettonWalletStateInit,
-            mappedStateInit,
-          });
 
           const msg: any = {
             address: m.targetAddress,
@@ -267,18 +357,22 @@ export function CreatePlan({ onPlanCreated, initialStrategyId, initialSourceAsse
           return msg;
         });
 
-        console.log("MAPPED MESSAGES FOR TONCONNECT:", JSON.stringify(messages, null, 2));
+        // Verification guard for TON wallet transaction signing
+        for (let i = 0; i < messages.length; i++) {
+          const msg = messages[i];
+          if (msg.payload && !msg.payload.toLowerCase().startsWith('te6cc')) {
+            throw new Error(`Invalid BOC, payload prefix = ${msg.payload.substring(0, 8)}`);
+          }
+          if (msg.stateInit && !msg.stateInit.toLowerCase().startsWith('te6cc')) {
+            throw new Error(`Invalid BOC, stateInit prefix = ${msg.stateInit.substring(0, 8)}`);
+          }
+        }
 
         const txParams = {
           validUntil: Math.floor(Date.now() / 1000) + 360, // 6 minutes from now in seconds
+          network: isMainnet ? CHAIN.MAINNET : CHAIN.TESTNET,
           messages,
         };
-
-        console.log('TX TO WALLET:', JSON.stringify(txParams, null, 2));
-        if (messages.length > 0) {
-          console.log('payload typeof:', typeof messages[0].payload, 'value:', messages[0].payload);
-          console.log('stateInit typeof:', typeof messages[0].stateInit, 'value:', messages[0].stateInit);
-        }
 
         // Broadcast to user wallet
         const res = await tonConnect.sendTransaction(txParams);
@@ -293,6 +387,9 @@ export function CreatePlan({ onPlanCreated, initialStrategyId, initialSourceAsse
           status: 'pending',
           createdAt: Date.now(),
           isCrossChain: false,
+          exBoc,
+          amountOut: quote.outputUnits,
+          network: isMainnet ? 'mainnet' : 'testnet',
         };
 
         newPlan.deposits.push(deposit);
@@ -321,6 +418,20 @@ export function CreatePlan({ onPlanCreated, initialStrategyId, initialSourceAsse
           })
           .catch((err) => {
             console.error('Error resolving BOC to TX hash:', err);
+            const currentPlans = loadPlans();
+            const updated = currentPlans.map((p) => {
+              if (p.id === planId) {
+                return {
+                  ...p,
+                  deposits: p.deposits.map((d) =>
+                    d.id === deposit.id ? { ...d, txHashResolutionFailed: true } : d
+                  ),
+                };
+              }
+              return p;
+            });
+            savePlans(updated);
+            onPlanCreated();
           });
 
       } else {
@@ -338,6 +449,8 @@ export function CreatePlan({ onPlanCreated, initialStrategyId, initialSourceAsse
           status: 'pending',
           createdAt: Date.now(),
           isCrossChain: true,
+          amountOut: quote.outputUnits,
+          network: isMainnet ? 'mainnet' : 'testnet',
         };
 
         newPlan.deposits.push(deposit);
@@ -372,94 +485,149 @@ export function CreatePlan({ onPlanCreated, initialStrategyId, initialSourceAsse
     }
   }
 
+  const filteredAssets = assets.filter((a) => a.blockchain === selectedChain);
+
   return (
-    <div className="bg-slate-900/40 border border-slate-800 rounded-2xl p-6 backdrop-blur-md">
-      <h2 className="text-xl font-bold text-slate-100 mb-4 flex items-center gap-2">
-        <span className="h-2 w-2 rounded-full bg-indigo-500" />
-        Create Savings Plan
-      </h2>
+    <div className="bg-white border border-slate-200 rounded-2xl p-5 md:p-6 shadow-sm space-y-6">
+      <div>
+        <h2 className="text-xl font-semibold text-slate-800 flex items-center gap-2">
+          Create Savings Plan
+        </h2>
+        <p className="text-xs text-slate-500 mt-1 font-medium">Configure yield parameters, deposit chain, and routing quotes.</p>
+      </div>
 
       {errorMsg && (
-        <div className="bg-rose-950/30 border border-rose-900/50 rounded-xl p-3 text-rose-300 text-sm mb-4">
+        <div className="bg-rose-50 border border-rose-200 rounded-xl p-3.5 text-rose-700 text-xs font-semibold">
           {errorMsg}
         </div>
       )}
 
       {loadingAssets ? (
-        <div className="text-center text-slate-400 py-6 text-sm">Loading assets and strategies...</div>
+        <div className="text-center text-slate-400 py-12 text-sm font-medium animate-pulse">Loading assets and yield strategies...</div>
       ) : (
-        <form onSubmit={handleSubmit} className="space-y-4">
-          {/* Strategy / Target position */}
-          <div className="space-y-1">
-            <label className="text-xs text-slate-400 font-semibold uppercase tracking-wider">
-              1. Choose Yield Position
-            </label>
-            <select
-              value={strategyId}
-              onChange={(e) => setStrategyId(e.target.value)}
-              className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-slate-100 focus:outline-none focus:border-indigo-500 text-sm"
-            >
-              {STABLE_STRATEGIES.map((strat) => (
-                <option key={strat.id} value={strat.id}>
-                  {strat.label} (~{strat.estimatedApy}% APY)
-                </option>
+        <form onSubmit={handleSubmit} className="space-y-6">
+          {/* Step 1: Radio Card Strategy Selection */}
+          <div className="space-y-3">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+              Step 1. Choose Yield Position
+            </span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {stableStrategies.map((strat) => (
+                <StrategyRadioCard
+                  key={strat.id}
+                  strategy={strat}
+                  selected={strategyId === strat.id}
+                  onSelect={() => setStrategyId(strat.id)}
+                />
               ))}
-            </select>
-            <div className="text-xs text-slate-500 mt-1 bg-slate-950/30 p-2.5 rounded-lg border border-slate-900">
+            </div>
+            <p className="text-[11px] text-slate-500 font-medium bg-slate-50 p-3 rounded-xl border border-slate-200">
               {selectedStrategy.description}
-            </div>
+            </p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {/* Source asset */}
-            <div className="space-y-1">
-              <label className="text-xs text-slate-400 font-semibold uppercase tracking-wider">
-                2. Deposit From
-              </label>
-              <select
-                value={fromAssetSymbol}
-                onChange={(e) => setFromAssetSymbol(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-slate-100 focus:outline-none focus:border-indigo-500 text-sm"
-              >
-                {assets.map((asset) => (
-                  <option key={`${asset.blockchain}-${asset.symbol}`} value={asset.symbol}>
-                    {asset.symbol} ({asset.blockchain.toUpperCase()})
-                  </option>
+          {/* Step 2: Separate chain selection from token dropdown */}
+          <div className="space-y-4">
+            <div className="space-y-2.5">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                Step 2. Select Source Chain
+              </span>
+              <div className="flex flex-wrap gap-2">
+                {(['ton', 'base', 'polygon', 'ethereum'] as const).map((chain) => (
+                  <button
+                    key={chain}
+                    type="button"
+                    onClick={() => handleChainChange(chain)}
+                    className={`px-3.5 py-1.5 rounded-xl border text-[10px] font-bold uppercase tracking-wider transition-all select-none ${
+                      selectedChain === chain
+                        ? 'bg-slate-800 text-white border-slate-800'
+                        : 'bg-white text-slate-600 border-slate-200 hover:border-slate-350'
+                    }`}
+                  >
+                    {chain === 'ton' ? 'TON Network' : chain === 'base' ? 'Base' : chain === 'polygon' ? 'Polygon' : 'Ethereum'}
+                  </button>
                 ))}
-              </select>
+              </div>
             </div>
 
-            {/* Deposit amount */}
-            <div className="space-y-1">
-              <label className="text-xs text-slate-400 font-semibold uppercase tracking-wider">
-                3. Amount
-              </label>
-              <input
-                type="number"
-                step="any"
-                placeholder="0.00"
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-slate-100 focus:outline-none focus:border-indigo-500 font-mono text-sm"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {/* Token Dropdown */}
+              <div className="space-y-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                  Select Token
+                </span>
+                <select
+                  value={fromAssetSymbol}
+                  onChange={(e) => setFromAssetSymbol(e.target.value)}
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-slate-800 focus:outline-none focus:border-indigo-650 text-sm font-semibold"
+                >
+                  {filteredAssets.map((asset) => (
+                    <option key={`${asset.blockchain}-${asset.symbol}`} value={asset.symbol}>
+                      {asset.symbol}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Step 3: Deposit amount */}
+              <div className="space-y-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                  Step 3. Enter Amount
+                </span>
+                <div className="relative">
+                  <input
+                    type="number"
+                    step="any"
+                    placeholder="0.00"
+                    value={amount}
+                    onChange={(e) => setAmount(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl p-3 text-slate-850 focus:outline-none focus:border-indigo-650 font-mono text-sm"
+                  />
+                  <div className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400 uppercase tracking-wider select-none pr-1">
+                    {fromAssetSymbol}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Status indicator bar */}
+            <div>
+              {selectedChain === 'ton' ? (
+                <StatusBadge
+                  tone="live"
+                  label={isMainnet ? "Live on TON (mainnet transaction)" : "Live on TON (actual transaction on testnet)"}
+                  className="w-full justify-center py-2"
+                />
+              ) : (
+                <StatusBadge
+                  tone="simulated"
+                  label="Cross-chain · quote live, simulated EVM settlement"
+                  className="w-full justify-center py-2"
+                />
+              )}
             </div>
           </div>
 
-          {/* User EVM address (only for cross-chain deposits) */}
+          {/* Step 4: EVM refund address inline (conditional) */}
           {fromAsset && fromAsset.blockchain !== 'ton' && (
-            <div className="space-y-1 p-3 bg-indigo-950/20 border border-indigo-900/30 rounded-xl">
-              <label className="text-xs text-slate-400 font-semibold uppercase tracking-wider">
-                4. EVM Refund/Source Address (Base/Polygon)
-              </label>
+            <div className="space-y-2.5 p-4 bg-indigo-50/20 border border-indigo-100 rounded-xl">
+              <div className="flex justify-between items-center">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-indigo-755 block">
+                  Step 4. Refund/Source Address on {selectedChain.toUpperCase()}
+                </span>
+                <span className="text-[9px] bg-amber-50 border border-amber-200 text-amber-705 px-1.5 py-0.5 rounded font-bold uppercase select-none">
+                  Simulated
+                </span>
+              </div>
               <input
                 type="text"
                 placeholder="0x..."
                 value={evmAddress}
                 onChange={(e) => setEvmAddress(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-300 font-mono text-xs focus:outline-none focus:border-indigo-500"
+                className="w-full bg-white border border-slate-200 rounded-xl p-2.5 text-slate-700 font-mono text-xs focus:outline-none focus:border-indigo-650"
               />
-              <p className="text-[10px] text-indigo-300/80 mt-1">
-                Required for routing and resolving the cross-chain order.
+              <p className="text-[10px] text-slate-500 font-medium">
+                Required for processing mock cross-chain settlement refunds.
               </p>
             </div>
           )}
@@ -477,10 +645,10 @@ export function CreatePlan({ onPlanCreated, initialStrategyId, initialSourceAsse
           <button
             type="submit"
             disabled={isSubmitting || !walletAddress || !amount || Number(amount) <= 0}
-            className={`w-full py-3.5 px-4 rounded-xl font-semibold transition-all transform duration-150 ${
+            className={`w-full py-3.5 px-4 rounded-xl font-bold transition-all transform duration-150 select-none ${
               isSubmitting || !walletAddress || !amount || Number(amount) <= 0
-                ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
-                : 'bg-gradient-to-r from-indigo-500 to-cyan-500 hover:from-indigo-600 hover:to-cyan-600 text-slate-900 font-bold active:scale-[0.98] shadow-md shadow-indigo-500/20'
+                ? 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
+                : 'bg-gradient-to-r from-indigo-600 to-cyan-500 hover:from-indigo-700 hover:to-cyan-600 text-white active:scale-[0.98] shadow-sm shadow-indigo-600/10 cursor-pointer'
             }`}
           >
             {isSubmitting
@@ -488,7 +656,7 @@ export function CreatePlan({ onPlanCreated, initialStrategyId, initialSourceAsse
               : !walletAddress
               ? 'Connect Wallet to Deposit'
               : fromAsset && fromAsset.blockchain !== 'ton'
-              ? 'Deposit Cross-Chain (Quote Live, Settlement Simulated)'
+              ? 'Deposit Cross-Chain (Simulated Settlement)'
               : 'Create Plan & Deposit'}
           </button>
         </form>

@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { useOmniston } from '@ston-fi/omniston-sdk-react';
 import { updateDepositStatus } from '../state/plans';
 import type { Deposit } from '../state/plans';
+import { StatusBadge } from './StatusBadge';
+import { getTxByBOC } from '../lib/track';
 
 interface DepositStatusProps {
   planId: string;
@@ -14,23 +16,61 @@ export function DepositStatus({ planId, deposit, traderAddress, onStatusUpdated 
   const omniston = useOmniston();
   const [internalStatus, setInternalStatus] = useState<string>(deposit.status);
   const [progressMsg, setProgressMsg] = useState<string>('');
+  const [isTrackingHash, setIsTrackingHash] = useState(false);
+
+  // Timeout tracking states: allow 120s for resolver to execute trade
+  const [lastTrackingAttempt, setLastTrackingAttempt] = useState<number>(deposit.createdAt);
+  const [timeNow, setTimeNow] = useState<number>(Date.now());
 
   useEffect(() => {
     setInternalStatus(deposit.status);
   }, [deposit.status]);
 
+  // Tick timer to detect timeout
   useEffect(() => {
-    // If it's settled or failed, no need to track
     if (deposit.status !== 'pending') return;
+    const interval = setInterval(() => {
+      setTimeNow(Date.now());
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [deposit.status]);
+
+  const isTimedOut = deposit.status === 'pending' && !deposit.isCrossChain && (timeNow - lastTrackingAttempt) > 120000;
+
+  useEffect(() => {
+    // If it's settled, failed, or timed out, do not track in background
+    if (deposit.status !== 'pending' || isTimedOut) return;
 
     if (deposit.isCrossChain) {
-      // Simulated EVM cross-chain deposit
       setProgressMsg('Awaiting lock confirmation on Base/Polygon (simulated HTLC)...');
       return;
     }
 
     if (!deposit.outgoingTxHash) {
-      setProgressMsg('Broadcasting transaction to TON network...');
+      if (deposit.txHashResolutionFailed) {
+        setProgressMsg('Transaction hash resolution timeout. Check wallet history.');
+        return;
+      }
+
+      // If we have exBoc and are not already tracking the hash, start tracking it!
+      if (deposit.exBoc && !isTrackingHash) {
+        setIsTrackingHash(true);
+        setProgressMsg('Resolving transaction hash on-chain...');
+        getTxByBOC(deposit.exBoc, traderAddress)
+          .then((txHash) => {
+            updateDepositStatus(planId, deposit.id, { outgoingTxHash: txHash, txHashResolutionFailed: false });
+            onStatusUpdated();
+            setIsTrackingHash(false);
+          })
+          .catch((err) => {
+            console.error('Failed to resolve transaction hash:', err);
+            updateDepositStatus(planId, deposit.id, { txHashResolutionFailed: true });
+            onStatusUpdated();
+            setIsTrackingHash(false);
+          });
+      } else if (!deposit.exBoc) {
+        setProgressMsg('Broadcasting transaction to TON network...');
+      }
       return;
     }
 
@@ -86,47 +126,101 @@ export function DepositStatus({ planId, deposit, traderAddress, onStatusUpdated 
     }
 
     return () => unsubscribe();
-  }, [omniston, deposit.status, deposit.quoteId, deposit.outgoingTxHash, deposit.isCrossChain, traderAddress, planId, deposit.id, onStatusUpdated]);
+  }, [
+    omniston,
+    deposit.status,
+    deposit.quoteId,
+    deposit.outgoingTxHash,
+    deposit.isCrossChain,
+    deposit.txHashResolutionFailed,
+    deposit.exBoc,
+    isTrackingHash,
+    isTimedOut,
+    traderAddress,
+    planId,
+    deposit.id,
+    onStatusUpdated
+  ]);
+
+  const handleRetryTracking = () => {
+    setIsTrackingHash(false);
+    setLastTrackingAttempt(Date.now());
+    setTimeNow(Date.now());
+    updateDepositStatus(planId, deposit.id, { txHashResolutionFailed: false });
+    onStatusUpdated();
+  };
+
+  const handleReTrack = () => {
+    setLastTrackingAttempt(Date.now());
+    setTimeNow(Date.now());
+  };
 
   if (internalStatus === 'settled') {
     return (
-      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-        <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-        {deposit.isCrossChain ? 'Settled (Simulated)' : 'Settled'}
-      </span>
+      <StatusBadge
+        tone={deposit.isCrossChain ? 'simulated' : 'live'}
+        label={deposit.isCrossChain ? 'Settled (Simulated)' : 'Settled'}
+      />
     );
   }
 
-
   if (internalStatus === 'failed') {
-    return (
-      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-rose-500/10 text-rose-400 border border-rose-500/20">
-        <span className="h-1.5 w-1.5 rounded-full bg-rose-400" />
-        Failed
-      </span>
-    );
+    return <StatusBadge tone="failed" label="Failed" />;
   }
 
   if (internalStatus === 'partial') {
+    return <StatusBadge tone="simulated" label="Partial Fill" />;
+  }
+
+  if (deposit.txHashResolutionFailed) {
     return (
-      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-500/10 text-amber-400 border border-amber-500/20">
-        <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
-        Partial Fill
-      </span>
+      <div className="flex flex-col items-end gap-1.5">
+        <StatusBadge tone="simulated" label="Broadcasted" />
+        <div className="flex gap-1.5 mt-1">
+          <button
+            type="button"
+            onClick={handleRetryTracking}
+            disabled={isTrackingHash}
+            className="text-[10px] text-indigo-600 hover:text-indigo-800 hover:underline font-semibold bg-indigo-50 px-2 py-0.5 rounded border border-indigo-150 transition-colors cursor-pointer select-none"
+          >
+            {isTrackingHash ? 'Tracking...' : 'Retry Tracking'}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (isTimedOut) {
+    return (
+      <div className="flex flex-col items-end gap-1.5">
+        <StatusBadge tone="simulated" label="Unfulfilled (Timeout)" />
+        <span className="text-[10px] text-slate-500 font-medium text-right max-w-[200px]" title="Testnet resolver did not fulfill the swap in time. Check explorer for status.">
+          Testnet resolver unfulfilled.
+        </span>
+        <div className="flex gap-1.5 mt-1">
+          <button
+            type="button"
+            onClick={handleReTrack}
+            className="text-[10px] text-indigo-600 hover:text-indigo-800 hover:underline font-semibold bg-indigo-50 px-2.5 py-0.5 rounded border border-indigo-150 transition-colors cursor-pointer select-none"
+          >
+            Re-track
+          </button>
+        </div>
+      </div>
     );
   }
 
   return (
     <div className="flex flex-col items-end gap-1">
-      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 animate-pulse">
-        <span className="h-1.5 w-1.5 rounded-full bg-indigo-400 animate-ping" />
-        Pending
-      </span>
+      <div className="flex items-center gap-1.5">
+        <StatusBadge tone="pending" label="Pending" />
+      </div>
       {progressMsg && (
-        <span className="text-[10px] text-slate-500 font-normal truncate max-w-[200px]" title={progressMsg}>
+        <span className="text-[10px] text-slate-500 font-medium truncate max-w-[200px]" title={progressMsg}>
           {progressMsg}
         </span>
       )}
     </div>
   );
 }
+

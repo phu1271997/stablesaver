@@ -8,6 +8,10 @@ export interface Deposit {
   status: 'pending' | 'settled' | 'partial' | 'failed';
   createdAt: number;
   isCrossChain: boolean;
+  txHashResolutionFailed?: boolean;
+  exBoc?: string;                // Base64 signed BOC from TonConnect for tracking
+  amountOut?: string;            // target stablecoin amount in base units
+  network?: 'mainnet' | 'testnet'; // active network when deposited
 }
 
 export interface Plan {
@@ -64,7 +68,7 @@ export function addDepositToPlan(planId: string, deposit: Deposit): Plan[] {
 export function updateDepositStatus(
   planId: string,
   depositId: string,
-  updates: Partial<Pick<Deposit, 'status' | 'outgoingTxHash'>>
+  updates: Partial<Deposit>
 ): Plan[] {
   const plans = loadPlans();
   const updated = plans.map((plan) => {
