@@ -133,9 +133,9 @@ export function HowItWorks() {
             </div>
 
             <div className="p-4 rounded-xl bg-slate-950/50 border border-slate-800/80 space-y-3.5">
-              <StatusBadge tone="simulated" label="Simulated EVM Transactions" />
+              <StatusBadge tone="live" label="EVM Cross-Chain Orders" />
               <p className="text-xs text-slate-400 leading-relaxed">
-                Depositing EVM assets (e.g. USDC on Base or Polygon) queries the real Omniston RFQ quote to calculate exchange rates. However, the EVM on-chain settlement is fully simulated since EVM-to-TON cross-chain routing is locked in sandbox. No fake hashes or explorer links are generated.
+                Depositing EVM assets (e.g. USDC on Base or Polygon) queries real RFQ quotes, checks allowance, and requests EIP-712 order signing from MetaMask/EVM wallets. The signed order is then registered on the sandbox resolver to execute the cross-chain swap.
               </p>
             </div>
           </div>

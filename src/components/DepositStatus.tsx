@@ -4,6 +4,7 @@ import { updateDepositStatus } from '../state/plans';
 import type { Deposit } from '../state/plans';
 import { StatusBadge } from './StatusBadge';
 import { getTxByBOC } from '../lib/track';
+import { hexToBytes } from 'viem';
 
 interface DepositStatusProps {
   planId: string;
@@ -35,6 +36,27 @@ export function DepositStatus({ planId, deposit, traderAddress, onStatusUpdated 
     return () => clearInterval(interval);
   }, [deposit.status]);
 
+  // Background disclosure retry for cross-chain HTLC secret
+  useEffect(() => {
+    if (deposit.status !== 'pending') return;
+    if (deposit.isCrossChain && deposit.htlcSecret) {
+      const disclose = async () => {
+        try {
+          const secretBytes = hexToBytes(deposit.htlcSecret as `0x${string}`);
+          await omniston.orderDiscloseHtlcSecret({
+            quoteId: deposit.quoteId,
+            executionIndex: 0,
+            secret: secretBytes,
+          });
+          console.log(`Successfully disclosed HTLC secret in background for quote ${deposit.quoteId}`);
+        } catch (err) {
+          console.error(`Background HTLC disclosure error for quote ${deposit.quoteId}:`, err);
+        }
+      };
+      disclose();
+    }
+  }, [deposit.status, deposit.isCrossChain, deposit.htlcSecret, deposit.quoteId, omniston]);
+
   const isTimedOut = deposit.status === 'pending' && !deposit.isCrossChain && (timeNow - lastTrackingAttempt) > 300000;
 
   useEffect(() => {
@@ -42,8 +64,59 @@ export function DepositStatus({ planId, deposit, traderAddress, onStatusUpdated 
     if (deposit.status !== 'pending' || isTimedOut) return;
 
     if (deposit.isCrossChain) {
-      setProgressMsg('Awaiting lock confirmation on Base/Polygon (simulated HTLC)...');
-      return;
+      if (!deposit.evmAddress || !deposit.sourceChain) {
+        setProgressMsg('Awaiting lock confirmation (simulated)...');
+        return;
+      }
+
+      setProgressMsg('Awaiting EVM lock confirmation...');
+      let unsubscribe = () => {};
+
+      try {
+        const stream = omniston.orderTrack({
+          quoteId: deposit.quoteId,
+          traderAddress: {
+            chain: {
+              $case: deposit.sourceChain,
+              value: deposit.evmAddress,
+            }
+          }
+        });
+
+        const subscription = stream.subscribe({
+          next(event: any) {
+            if (event?.$case === 'progress') {
+              const status = event.value.status;
+              if (status === 'TRADE_STATUS_FULLY_FILLED') {
+                updateDepositStatus(planId, deposit.id, { status: 'settled' });
+                setInternalStatus('settled');
+                onStatusUpdated();
+              } else if (status === 'TRADE_STATUS_FAILED' || status === 'TRADE_STATUS_CANCELLED') {
+                updateDepositStatus(planId, deposit.id, { status: 'failed' });
+                setInternalStatus('failed');
+                onStatusUpdated();
+              } else if (status === 'TRADE_STATUS_PARTIALLY_FILLED') {
+                updateDepositStatus(planId, deposit.id, { status: 'partial' });
+                setInternalStatus('partial');
+                onStatusUpdated();
+              } else {
+                setProgressMsg(`Order: ${status.replace('TRADE_STATUS_', '')}`);
+              }
+            }
+          },
+          error(err: any) {
+            console.error('Error tracking order:', err);
+            setProgressMsg('Tracking connection error...');
+          }
+        });
+
+        unsubscribe = () => subscription.unsubscribe();
+      } catch (err: any) {
+        console.error('Failed to setup order track:', err);
+        setProgressMsg('Failed to track EVM transaction.');
+      }
+
+      return () => unsubscribe();
     }
 
     if (!deposit.outgoingTxHash) {

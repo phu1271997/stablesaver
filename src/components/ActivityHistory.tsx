@@ -136,8 +136,10 @@ export function ActivityHistory({ plans, onRefresh, traderAddress }: ActivityHis
                             )}
                           </div>
                           {deposit.isCrossChain ? (
-                            <span className="text-[10px] text-slate-500 font-mono italic">
-                              Simulated Settlement (EVM)
+                            <span className="text-[10px] text-indigo-300 font-mono font-bold bg-indigo-500/10 px-2 py-0.5 border border-indigo-400/20 rounded">
+                              {deposit.evmAddress 
+                                ? `EVM Order · Registered (${sourceBlockchain.toUpperCase()})`
+                                : 'Simulated Settlement (EVM)'}
                             </span>
                           ) : deposit.outgoingTxHash ? (
                             <ExternalLink
@@ -216,7 +218,9 @@ export function ActivityHistory({ plans, onRefresh, traderAddress }: ActivityHis
                           </span>
                         )}
                         {deposit.isCrossChain ? (
-                          <span className="text-[10px] text-slate-500 font-mono italic">Simulated (EVM)</span>
+                          <span className="text-[10px] text-indigo-300 font-mono font-bold bg-indigo-500/10 px-2 py-0.5 border border-indigo-400/20 rounded">
+                            {deposit.evmAddress ? `EVM Order (${sourceBlockchain.toUpperCase()})` : 'Simulated (EVM)'}
+                          </span>
                         ) : deposit.outgoingTxHash ? (
                           <ExternalLink
                             href={`${getExplorerUrl(deposit.network)}/transaction/${deposit.outgoingTxHash}`}

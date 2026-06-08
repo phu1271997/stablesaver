@@ -12,6 +12,9 @@ export interface Deposit {
   exBoc?: string;                // Base64 signed BOC from TonConnect for tracking
   amountOut?: string;            // target stablecoin amount in base units
   network?: 'mainnet' | 'testnet'; // active network when deposited
+  evmAddress?: string;           // EVM address used for cross-chain swaps
+  sourceChain?: 'base' | 'polygon' | 'ethereum'; // EVM source chain
+  htlcSecret?: string;           // hex-encoded HTLC secret
 }
 
 export interface Plan {

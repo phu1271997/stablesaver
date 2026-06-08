@@ -38,7 +38,7 @@ export const NetworkProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const setNetworkWithConfirm = (net: Network): boolean => {
     if (net === 'mainnet' && network !== 'mainnet') {
-      const ok = window.confirm("Mainnet dùng tiền thật. Tiếp tục?");
+      const ok = window.confirm("Mainnet uses real funds. Do you want to continue?");
       if (!ok) return false;
     }
     setNetwork(net);

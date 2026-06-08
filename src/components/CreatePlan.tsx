@@ -13,6 +13,17 @@ import { getTxByBOC } from '../lib/track';
 import { usePoolStats } from '../hooks/usePoolStats';
 import { StatusBadge } from './StatusBadge';
 import { useNetwork } from '../config/NetworkContext';
+import { useEvmWallet } from '../config/EvmWalletContext';
+import {
+  hexToBytes,
+  encodeAbiParameters,
+  parseSignature,
+  signatureToCompactSignature,
+  serializeCompactSignature,
+  keccak256,
+  sha256,
+  bytesToHex
+} from 'viem';
 
 interface StrategyRadioCardProps {
   strategy: YieldStrategy;
@@ -96,6 +107,12 @@ export function CreatePlan({ onPlanCreated, initialStrategyId, initialSourceAsse
   const [tonConnect] = useTonConnectUI();
   const omniston = useOmniston();
   const { network, isMainnet } = useNetwork();
+  const {
+    evmAddress: connectedEvmAddress,
+    connectEvmWallet,
+    signEvmTypedData,
+    checkAndApproveErc20
+  } = useEvmWallet();
 
   const stableStrategies = useMemo(() => getStableStrategies(isMainnet), [isMainnet]);
 
@@ -110,6 +127,7 @@ export function CreatePlan({ onPlanCreated, initialStrategyId, initialSourceAsse
   const [evmAddress, setEvmAddress] = useState('0x742d35Cc6634C0532925a3b844Bc454e4438f44e');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
 
   // Sync props from parent
   useEffect(() => {
@@ -241,6 +259,7 @@ export function CreatePlan({ onPlanCreated, initialStrategyId, initialSourceAsse
     if (!fromAsset) return;
 
     setErrorMsg('');
+    setSuccessMsg('');
     setIsSubmitting(true);
 
     try {
@@ -410,6 +429,8 @@ export function CreatePlan({ onPlanCreated, initialStrategyId, initialSourceAsse
         savePlans([newPlan, ...plans]);
         onPlanCreated();
         setAmount('');
+        setSuccessMsg('TON Transaction sent successfully! Your deposit is now pending confirmation on-chain.');
+        alert('TON Transaction sent successfully! Your deposit is now pending confirmation on-chain.');
 
         // Resolve transaction hash asynchronously
         getTxByBOC(exBoc, walletAddress)
@@ -448,12 +469,144 @@ export function CreatePlan({ onPlanCreated, initialStrategyId, initialSourceAsse
           });
 
       } else {
-        // Cross-Chain simulated settlement
+        // Cross-Chain REAL EVM order settlement
         if (!quoteEvent || quoteEvent.$case !== 'quoteUpdated') {
           throw new Error('No valid cross-chain quote available.');
         }
 
         const quote = quoteEvent.value;
+
+        // 1. Ensure EVM Wallet is connected
+        let evmAddr = connectedEvmAddress;
+        if (!evmAddr) {
+          evmAddr = await connectEvmWallet();
+          if (!evmAddr) {
+            throw new Error("Please connect your EVM wallet to proceed with cross-chain deposit.");
+          }
+        }
+
+        // Generate HTLC secrets
+        let htlcSecrets: any = undefined;
+        let secretBytes: Uint8Array | undefined = undefined;
+
+        if (quote.settlementData && quote.settlementData.$case === 'order') {
+          const settlement = quote.settlementData.value;
+          // Generate a 32-byte secret
+          secretBytes = window.crypto.getRandomValues(new Uint8Array(32));
+
+          const hashingFunction = settlement.htlcHashingFunction || 'HASHING_FUNCTION_KECCAK256';
+          let hashHex: `0x${string}`;
+          if (hashingFunction === 'HASHING_FUNCTION_SHA256') {
+            hashHex = sha256(secretBytes);
+          } else {
+            hashHex = keccak256(secretBytes);
+          }
+          const hashBytes = hexToBytes(hashHex);
+
+          htlcSecrets = {
+            secretMode: {
+              $case: 'provided' as const,
+              value: {
+                hashes: [hashBytes]
+              }
+            }
+          };
+        }
+
+        // 2. Build EVM order payload
+        const buildResponse = await omniston.evmBuildOrderPayload({
+          quoteId: quote.quoteId,
+          ownerSrcAddress: {
+            chain: {
+              $case: fromAsset.blockchain as 'base' | 'polygon' | 'ethereum',
+              value: evmAddr,
+            }
+          },
+          traderDstAddress: {
+            chain: {
+              $case: 'ton',
+              value: walletAddress,
+            }
+          },
+          traderDstDiscloseAddress: {
+            chain: {
+              $case: 'ton',
+              value: walletAddress,
+            }
+          },
+          htlcSecrets
+        });
+
+        // 3. Parse EIP-712 typed data
+        const parsedTypedData = JSON.parse(buildResponse.typedData);
+        const verifyingContract = parsedTypedData.domain.verifyingContract;
+        const chainId = Number(parsedTypedData.domain.chainId);
+        const makerAsset = parsedTypedData.message.makerAsset;
+
+        // 4. Check allowance and Approve if it's an ERC20 token
+        if (fromAsset.contractAddress && fromAsset.contractAddress.toLowerCase() !== 'native') {
+          const amountBigInt = BigInt(toBaseUnits(amount, fromAsset.decimals));
+          await checkAndApproveErc20(
+            makerAsset,
+            verifyingContract,
+            amountBigInt,
+            chainId
+          );
+        }
+
+        // 5. Sign the typed data
+        const signature = await signEvmTypedData(buildResponse.typedData, chainId);
+
+        // 6. Format compact signature and ABI-encoded order
+        const parsedSig = parseSignature(signature as `0x${string}`);
+        const compactSig = signatureToCompactSignature(parsedSig);
+        const compactSigSerialized = serializeCompactSignature(compactSig);
+        const compactSigBytes = hexToBytes(compactSigSerialized);
+
+        const encodedOrder = hexToBytes(
+          encodeAbiParameters(
+            parsedTypedData.types[parsedTypedData.primaryType],
+            parsedTypedData.types[parsedTypedData.primaryType].map((field: any) => parsedTypedData.message[field.name])
+          )
+        );
+
+        // 7. Register signed order
+        await omniston.orderRegisterSignedOrder({
+          quoteId: quote.quoteId,
+          ownerSrcAddress: {
+            chain: {
+              $case: fromAsset.blockchain as 'base' | 'polygon' | 'ethereum',
+              value: evmAddr,
+            }
+          },
+          signedOrder: {
+            order: {
+              $case: 'evmV1' as const,
+              value: {
+                encodedOrder,
+                signature: compactSigBytes,
+                orderExtension: buildResponse.orderExtension,
+              }
+            }
+          },
+          serializedOrderDetails: buildResponse.serializedOrderDetails,
+        });
+
+        // 7.5 Disclose HTLC secret immediately to progress simulation
+        if (secretBytes) {
+          try {
+            await omniston.orderDiscloseHtlcSecret({
+              quoteId: quote.quoteId,
+              executionIndex: 0,
+              secret: secretBytes,
+            });
+            console.log('HTLC secret disclosed successfully');
+          } catch (discloseErr) {
+            console.error('Failed to disclose HTLC secret immediately:', discloseErr);
+          }
+        }
+
+        // 8. Create deposit object
         const depositId = 'dep_' + Math.random().toString(36).substring(2, 9);
         const deposit: Deposit = {
           id: depositId,
@@ -464,6 +617,9 @@ export function CreatePlan({ onPlanCreated, initialStrategyId, initialSourceAsse
           isCrossChain: true,
           amountOut: quote.outputUnits,
           network: isMainnet ? 'mainnet' : 'testnet',
+          evmAddress: evmAddr,
+          sourceChain: fromAsset.blockchain as 'base' | 'polygon' | 'ethereum',
+          htlcSecret: secretBytes ? bytesToHex(secretBytes) : undefined,
         };
 
         newPlan.deposits.push(deposit);
@@ -471,24 +627,8 @@ export function CreatePlan({ onPlanCreated, initialStrategyId, initialSourceAsse
         savePlans([newPlan, ...plans]);
         onPlanCreated();
         setAmount('');
-
-        // Simulate HTLC execution steps
-        setTimeout(() => {
-          const currentPlans = loadPlans();
-          const updated = currentPlans.map((p) => {
-            if (p.id === planId) {
-              return {
-                ...p,
-                deposits: p.deposits.map((d) =>
-                  d.id === depositId ? { ...d, status: 'settled' as const } : d
-                ),
-              };
-            }
-            return p;
-          });
-          savePlans(updated);
-          onPlanCreated();
-        }, 8000);
+        setSuccessMsg('EVM Order signed and registered successfully! Your deposit is now pending confirmation.');
+        alert('EVM Order signed and registered successfully! Your deposit is now pending confirmation.');
       }
     } catch (err: any) {
       console.error(err);
@@ -514,6 +654,12 @@ export function CreatePlan({ onPlanCreated, initialStrategyId, initialSourceAsse
       {errorMsg && (
         <div className="relative rounded-xl border border-rose-500/30 bg-rose-500/10 p-3.5 text-rose-300 text-xs font-semibold backdrop-blur-sm">
           {errorMsg}
+        </div>
+      )}
+
+      {successMsg && (
+        <div className="relative rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 text-emerald-300 text-xs font-semibold backdrop-blur-sm shadow-[0_0_15px_-3px_rgba(16,185,129,0.4)]">
+          {successMsg}
         </div>
       )}
 

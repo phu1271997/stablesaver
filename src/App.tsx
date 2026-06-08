@@ -132,7 +132,7 @@ function AppContent() {
             <div className="flex items-center gap-2.5 pl-1.5">
               <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-rose-500/20 border border-rose-400/40 text-sm shrink-0">⚠️</span>
               <span className="leading-relaxed">
-                Ví đang ở {walletNetworkName}, app đang chọn {appNetworkName} — hãy đổi mạng ví hoặc connect lại ví đúng mạng.
+                Wallet is connected to {walletNetworkName}, app is set to {appNetworkName} — please switch network in your wallet or reconnect.
               </span>
             </div>
             <button
